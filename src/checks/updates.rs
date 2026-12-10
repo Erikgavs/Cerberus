@@ -30,7 +30,7 @@ pub fn collect_updates() -> Result<Vec<PackageUpdate>, String> {
 
     Err(format!("Error while querying pacman -Qu: {detail}"))
 }
-
+// -> Result(Ok, Err) -> Vec or String
 fn parse_updates(output: &str) -> Result<Vec<PackageUpdate>, String> {
     let mut updates = Vec::new();
 
@@ -50,6 +50,7 @@ fn parse_updates(output: &str) -> Result<Vec<PackageUpdate>, String> {
             ));
         }
 
+        // push in PackageUpdate struct format
         updates.push(PackageUpdate {
             name: fields[0].to_owned(),
             installed_version: fields[1].to_owned(),
