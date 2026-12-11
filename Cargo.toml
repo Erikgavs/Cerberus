@@ -4,3 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+alpm = "5.0.2"
+alpm-utils = "5.0.0"
+tempfile = "3"
