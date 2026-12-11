@@ -11,6 +11,10 @@ pub fn collect_updates() -> Result<Vec<PackageUpdate>, String> {
     // Config::new reads pacman's effective configuration, including repositories and signatures
     let mut config =
         Config::new().map_err(|err| format!("Error while reading pacman configuration: {err}"))?;
+
+    // Use the current user for downloads into its private temporary directory
+    config.download_user = None;
+
     // map_err converts the original error to String; `?` returns it immediately if it fails
 
     // PathBuf builds a filesystem path; join adds the "local" subdirectory
@@ -45,6 +49,8 @@ pub fn collect_updates() -> Result<Vec<PackageUpdate>, String> {
     // Also prevent writes to the system pacman log
     config.db_path = format!("{}/", temp_db.display());
     config.log_file = "/dev/null".to_owned();
+    // Let libalpm write downloaded repository metadata into the temporary database
+    config.disable_sandbox_filesystem = true;
 
     // alpm_with_conf initializes libalpm with the configured repositories, mirrors, and signature rules
     let mut alpm = alpm_with_conf(&config)
@@ -54,6 +60,10 @@ pub fn collect_updates() -> Result<Vec<PackageUpdate>, String> {
     if alpm.syncdbs().is_empty() {
         return Err("No pacman sync repositories are configured".to_owned());
     }
+
+    alpm.set_log_cb((), |level, message, _| {
+        eprintln!("libalpm {level:?}: {message}");
+    });
 
     // syncdbs_mut provides mutable access because these databases will be refreshed
     // update(false) downloads/verifies metadata without forcing a download if it is already current
