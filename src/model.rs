@@ -14,10 +14,21 @@ pub struct KernelInfo {
     pub installed_kernels: Vec<InstalledKernel>,
 }
 
+/// Results collected during one pre-update scan
+#[derive(Debug)]
+pub struct SystemScan {
+    /// Updates available from the synchronized repositories
+    pub updates: Vec<PackageUpdate>,
+    /// Running and installed kernel information
+    pub kernel: KernelInfo,
+    /// Synchronization error, if repository metadata could not be refreshed
+    pub update_error: Option<String>,
+}
+
 /// An installed kernel package and its detected family
 #[derive(Debug)]
 pub struct InstalledKernel {
-    /// Pacman package name, for example linux-t2
+    /// Pacman package name, for example linux-lts
     pub package_name: String,
     /// Version recorded in the local pacman database
     pub version: String,
@@ -32,6 +43,5 @@ pub enum KernelFamily {
     Lts,
     Zen,
     Hardened,
-    T2,
     Custom,
 }

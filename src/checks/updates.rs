@@ -1,12 +1,16 @@
-use crate::model::PackageUpdate;
+use crate::checks::kernel::collect_kernel_info;
+use crate::model::{PackageUpdate, SystemScan};
+use alpm::LogLevel;
 use alpm_utils::{alpm_with_conf, config::Config};
+use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
+use std::rc::Rc;
 use tempfile::tempdir;
 
 // Ok contains the update list; Err contains an error message
-pub fn collect_updates() -> Result<Vec<PackageUpdate>, String> {
+pub fn collect_updates() -> Result<SystemScan, String> {
     // `mut` allows db_path and log_file to be modified later
     // Config::new reads pacman's effective configuration, including repositories and signatures
     let mut config =
@@ -56,45 +60,60 @@ pub fn collect_updates() -> Result<Vec<PackageUpdate>, String> {
     let mut alpm = alpm_with_conf(&config)
         .map_err(|err| format!("Error while initializing libalpm: {err}"))?;
 
-    // syncdbs returns the configured repository databases; without any, there is nothing to compare
-    if alpm.syncdbs().is_empty() {
-        return Err("No pacman sync repositories are configured".to_owned());
-    }
+    // Collect local kernel information using the same libalpm handle
+    let kernel = collect_kernel_info(&alpm)?;
 
-    alpm.set_log_cb((), |level, message, _| {
-        eprintln!("libalpm {level:?}: {message}");
+    let alpm_errors = Rc::new(RefCell::new(Vec::<String>::new()));
+    let captured_errors = Rc::clone(&alpm_errors);
+    alpm.set_log_cb((), move |level, message, _| {
+        if level.contains(LogLevel::ERROR) {
+            captured_errors.borrow_mut().push(message.trim().to_owned());
+        }
     });
 
-    // syncdbs_mut provides mutable access because these databases will be refreshed
-    // update(false) downloads/verifies metadata without forcing a download if it is already current
-    alpm.syncdbs_mut()
-        .update(false)
-        .map_err(|err| format!("Error while refreshing temporary repositories: {err}"))?;
+    // Store repository synchronization failures instead of discarding the kernel scan
+    let update_error = if alpm.syncdbs().is_empty() {
+        Some("No pacman sync repositories are configured".to_owned())
+    } else {
+        match alpm.syncdbs_mut().update(false) {
+            Ok(_) => None,
+            Err(error) => {
+                let logged_errors = alpm_errors.borrow();
+                let detail = if logged_errors.is_empty() {
+                    error.to_string()
+                } else {
+                    logged_errors.join(" | ")
+                };
+                Some(format!("Repository synchronization failed: {detail}"))
+            }
+        }
+    };
 
-    // Keep a view of the synchronized databases and create an empty results vector
-    let sync_databases = alpm.syncdbs();
     let mut updates = Vec::new();
 
-    // localdb().pkgs() iterates over packages installed on the system
-    for installed in alpm.localdb().pkgs() {
-        // sync_new_version returns Some(package) if a newer version exists, or none
-        if let Some(available) = installed.sync_new_version(sync_databases) {
-            // Copy the name and versions into Cerberus's PackageUpdate data type
-            // to_owned and to_string create Strings that can be stored in PackageUpdate
-            updates.push(PackageUpdate {
-                name: installed.name().to_owned(),
-                installed_version: installed.version().to_string(),
-                available_version: available.version().to_string(),
-            });
+    if update_error.is_none() {
+        // Keep a view of the synchronized repositories
+        let sync_databases = alpm.syncdbs();
+
+        // localdb().pkgs() iterates over packages installed on the system
+        for installed in alpm.localdb().pkgs() {
+            // sync_new_version returns Some(package) if a newer version exists, or None
+            if let Some(available) = installed.sync_new_version(sync_databases) {
+                // Copy the name and versions into Cerberus's PackageUpdate data type
+                // to_owned and to_string create Strings that can be stored in PackageUpdate
+                updates.push(PackageUpdate {
+                    name: installed.name().to_owned(),
+                    installed_version: installed.version().to_string(),
+                    available_version: available.version().to_string(),
+                });
+            }
         }
     }
 
-    // An empty list means the query succeeded but found no updates
-    if updates.is_empty() {
-        // Ok(Vec::new()) means success with zero results; it is not an error
-        return Ok(Vec::new());
-    }
-
-    // Return all found updates inside Ok
-    Ok(updates)
+    // Return the kernel scan even when repository synchronization was incomplete
+    Ok(SystemScan {
+        updates,
+        kernel,
+        update_error,
+    })
 }
