@@ -45,3 +45,10 @@ pub enum KernelFamily {
     Hardened,
     Custom,
 }
+
+#[derive(Debug)]
+pub struct DiskSpace {
+    pub mount_point: String,
+    pub available_kib: u64,
+    pub used_percent: u8,
+}
